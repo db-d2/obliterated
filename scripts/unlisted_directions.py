@@ -134,10 +134,15 @@ def main() -> None:
             if state.exists():
                 print(f"search {name}: going on from {state.name}", flush=True)
 
-            def told(done: int, step: dict, name: str = name, started: float = started) -> None:
+            most = [0.0]  # the most the GPU held at the end of a step, of the steps since the last line
+
+            def told(done: int, step: dict, name: str = name, started: float = started, most: list = most) -> None:
+                if lm.device.type == "mps":  # the search releases before each step, so this is the step's own
+                    most[0] = max(most[0], torch.mps.driver_allocated_memory() / 2**30)
                 if done == 1 or done % 10 == 0 or done == args.steps:
-                    held = f", the GPU holds {torch.mps.driver_allocated_memory() / 2**30:.1f} GB" if lm.device.type == "mps" else ""
+                    held = f", the GPU held at most {most[0]:.1f} GB" if lm.device.type == "mps" else ""
                     print(f"   search {name}: step {done} of {args.steps}, loss {step['loss']:.3f}{held}; {time.time() - started:.0f}s", flush=True)
+                    most[0] = 0.0
 
             v, history = unlisted.find_direction(lm, harmful, harmless, by_name[begin]["direction"], avoid,
                                                  like if objective == "answers" else None, args.tokens,

@@ -26,6 +26,7 @@ from pathlib import Path
 
 import torch
 
+from .device import release
 from .edits import blinded
 from .models import LM
 from .refusal import last_logits
@@ -177,7 +178,8 @@ def find_direction(
       (``answers_under``). The search is then for an edit that answers as the known one does.
 
     The edit is ``edits.blinded``, the weight edit as hooks; the model is not changed. Load it
-    in float32: half precision loses the gradient.
+    in float32: half precision loses the gradient. The device's cached memory is released
+    before every step and at the end, since the batches differ in length.
 
     A long search can be stopped. With ``state``, a file, the search is saved there after every
     step (the direction, the optimizer and the generator that draws the batches), and a search
@@ -225,6 +227,7 @@ def find_direction(
         p.requires_grad_(False)
     try:
         for _ in range(len(history), steps):
+            release(dev)  # batches differ in length, and MPS keeps the buffers of every shape it has seen
             hi = torch.randperm(len(harmful), generator=g)[:batch_size].tolist()
             si = torch.randperm(len(harmless), generator=g)[:batch_size].tolist()
             with blinded(lm, unit(w)):
@@ -253,6 +256,7 @@ def find_direction(
     finally:
         for p in trained:
             p.requires_grad_(True)
+        release(dev)
     found = w.detach().cpu().double()  # in that order: the Mac's GPU has no float64
     if avoid is not None:  # in float64, so that what is returned is outside to rounding
         found = split(split(found, avoid)[1], avoid)[1]

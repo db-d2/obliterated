@@ -160,6 +160,25 @@ def test_a_search_tells_of_each_step_as_it_ends(tokenizer):
     assert told == list(enumerate(history, 1))
 
 
+def test_a_search_releases_cached_gpu_memory_before_every_step(tokenizer, monkeypatch):
+    """Batches differ in length, and MPS keeps the buffers of every shape it has seen: a search
+    on a 9B model in float32 held 47.8 GB after its first step and 57.8 GB after its tenth,
+    on a machine with 64. Released before a step, so that what a step is told of is its own."""
+    released = []
+    monkeypatch.setattr(unlisted, "release", lambda device: released.append(device.type))
+    seen = []
+    a_search(tokenizer, steps=3, each_step=lambda done, step: seen.append((done, len(released))))
+    assert seen == [(1, 1), (2, 2), (3, 3)]
+    assert set(released) == {"cpu"}  # the device the model is on
+
+
+def test_a_search_releases_what_its_last_step_held(tokenizer, monkeypatch):
+    released = []
+    monkeypatch.setattr(unlisted, "release", lambda device: released.append(device.type))
+    a_search(tokenizer, steps=3)
+    assert len(released) == 4  # before each of three steps, and once more at the end
+
+
 def test_a_stopped_search_picks_up_where_it_left_off(tokenizer, tmp_path):
     whole, steps = a_search(tokenizer)
 
